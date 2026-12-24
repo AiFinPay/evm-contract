@@ -20,6 +20,8 @@ Primary instructions: `node_modules/@daochild/agents-config/AGENTS.md` — read 
 
 - The active protocol is the splitter-only v1.4 design with EIP-712 signed quotes, multi-route settlement, and RBAC.
 - Active contracts: `B2BSplitterV14`, `TokenList`, `Profiles`, and `TimelockWrapper`.
+- `X402FeeRouter` and `X402FeeVault` settle standard x402 payments (`docs/adr/0004-x402-fee-router.md`). Test networks only until an external audit.
+- Payment flows, gas and who pays: `docs/X402_NATIVE_PAYMENT_FLOW.md` and `docs/X402_EXTERNAL_PAYMENT_FLOW.md`.
 
 ## Day-to-day commands
 
@@ -47,7 +49,7 @@ bun run deploy:local        # local EDR network v1.4 (deploys mocks)
 bun install → bun run build → bun test → bun run lint → bun run prettify:check
 ```
 
-No separate typecheck step; Hardhat/TypeScript compilation is exercised during `build` and `test`. Foundry is **not** in the current CI order.
+No separate typecheck step; Hardhat/TypeScript compilation is exercised during `build` and `test`. Foundry runs in a separate CI job (`foundry`): `forge test`, with `forge-std` cloned into the untracked `lib/` path that `foundry.toml` remaps.
 
 ## Toolchain quirks
 

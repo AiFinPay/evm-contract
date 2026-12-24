@@ -68,7 +68,7 @@ The v1.3 splitter-only deployment model has a third problem: a single deployment
                          │       (splitter-only multi-route payment router)      │
                          │                                                      │
    Backend signer ──────┐ │   AccessControl {                                   │
-   (SIGN_OPERATOR_ROLE) │ │       ADMIN_ROLE        : governance (Timelock)     │
+   (SIGN_OPERATOR_ROLE) │ │       ADMIN_ROLE        : governance (Safe today)   │
    off-chain, ECDSA     │ │       SIGN_OPERATOR_ROLE: backend hot key (KMS)     │
    secp256k1            │ │   }                                                  │
    ─────────────────────┘│   Pausable (whenPaused)                              │
@@ -100,13 +100,14 @@ The v1.3 splitter-only deployment model has a third problem: a single deployment
                          │  Merchant     Treasury / routeTreasury    IP creator │
                          └──────────────────────────────────────────────────────┘
 
-   Production governance bootstrap:
+   Governance today:
 
-   Safe (4-of-4)  ──propose/execute──▶  TimelockController (48h delay)
-                                             │
-                                             └── grant/revoke ADMIN_ROLE ──▶ B2BSplitterV14
-                                             └── grant/revoke SIGN_OPERATOR_ROLE
-                                             └── pause / configureRoute / setTreasury
+   Gnosis Safe  ──holds──▶  ADMIN_ROLE + PAUSER_ROLE   (no delay)
+
+   Planned (docs/adr/0003-admin-roles-behind-a-timelock.md):
+
+   Safe  ──propose/execute──▶  TimelockController (48h delay)  ──holds──▶  ADMIN_ROLE
+   Separate pauser Safe  ──holds──▶  PAUSER_ROLE
 ```
 
 ### 3.2 Roles
@@ -115,9 +116,9 @@ The contract inherits OpenZeppelin's `AccessControl` and adds two custom roles. 
 
 | Role | ID | Where | Powers |
 |---|---|---|---|
-| `DEFAULT_ADMIN_ROLE` (= `ADMIN_ROLE` alias) | `bytes32(0)` | TimelockController after role transfer; see deployment records for current holder | Grant/revoke roles, unpause, set treasury, manage stablecoin whitelist, configure/disable routes |
+| `DEFAULT_ADMIN_ROLE` (= `ADMIN_ROLE` alias) | `bytes32(0)` | Gnosis Safe, directly. TimelockController only after the role transfer in [ADR 0003](adr/0003-admin-roles-behind-a-timelock.md); see deployment records for the current holder | Grant/revoke roles, unpause, set treasury, manage stablecoin whitelist, configure/disable routes |
 | `SIGN_OPERATOR_ROLE` | `keccak256("SIGN_OPERATOR_ROLE")` | Backend hot key (separate from admin, held in KMS) | Sign quotes only — no admin functions, no pause, no role management |
-| `PAUSER_ROLE` | `keccak256("PAUSER_ROLE")` | Gnosis Safe (proposer multisig) | Pause settlements instantly. Cannot unpause (unpause is `ADMIN_ROLE`-only / timelock-gated) |
+| `PAUSER_ROLE` | `keccak256("PAUSER_ROLE")` | Gnosis Safe (proposer multisig) | Pause settlements instantly. Cannot unpause (unpause is `ADMIN_ROLE`-only) |
 
 `ADMIN_ROLE` and `SIGN_OPERATOR_ROLE` are **deliberately orthogonal**:
 
@@ -431,6 +432,8 @@ There is **no** `Ownable`/`Ownable2Step` in v1.4. Governance is pure `AccessCont
 
 `scripts/deploy-splitter-v14.ts` sets the initial admin from `AIFINPAY_SAFE_<chainId>`. `scripts/deploy-timelock.ts` deploys the wrapper and controller but does not transfer target roles. Follow `docs/TIMELOCK_SETUP.md` to wire each v1.4 target.
 
+**No timelock governs the deployed contracts yet**: the Safe holds `DEFAULT_ADMIN_ROLE` and its changes take effect at once. The 48-hour steps below describe the planned state; until then the Safe calls the target function directly.
+
 `PAUSER_ROLE` remains separate and can pause immediately. If the TimelockController is assigned `DEFAULT_ADMIN_ROLE`, other admin operations are subject to its configured delay.
 
 ### 7.2 Signer rotation
@@ -438,13 +441,13 @@ There is **no** `Ownable`/`Ownable2Step` in v1.4. Governance is pure `AccessCont
 `grantSignerRole(newSigner)` and `revokeSignerRole(oldSigner)` are `onlyRole(ADMIN_ROLE)`. Production rotation must:
 
 1. Generate the new signer key in KMS.
-2. Schedule a `TimelockController` proposal that calls `grantSignerRole(newSigner)` with `ADMIN_ROLE = TimelockController`.
-3. After the 48-hour delay, execute the proposal — `hasRole(SIGN_OPERATOR_ROLE, newSigner)` flips to true.
+2. From the `ADMIN_ROLE` holder, call `grantSignerRole(newSigner)`: a Safe transaction today, a `TimelockController` proposal once it holds the role.
+3. Execute it (after the 48-hour delay when a timelock holds the role) — `hasRole(SIGN_OPERATOR_ROLE, newSigner)` flips to true.
 4. Update backend to use the new key.
 5. After 24 hours of stable operation, schedule a second proposal to `revokeSignerRole(oldSigner)`.
 6. After the second 48-hour delay, execute; the old key loses signing authority.
 
-The `ADMIN_ROLE` (held by `TimelockController`) must hold both signer keys during the rotation window. There is no way to add a third key for rotation; ADMIN uses the existing `SIGN_OPERATOR_ROLE` grant list to manage membership.
+Both signer keys hold `SIGN_OPERATOR_ROLE` during the rotation window. There is no way to add a third key for rotation; ADMIN uses the existing `SIGN_OPERATOR_ROLE` grant list to manage membership.
 
 In the rotation window (between Step 3 and Step 6, ~24 hours), both keys can sign. This is intentional: it allows emergency rollback if the new key fails. The window is bounded.
 
@@ -474,8 +477,8 @@ In v1.4 the contract is **safe under zero ADMINs** because signers can still set
 
 | Failure | Behavior | Recovery |
 |---|---|---|
-| Backend signer key leaked | Attacker can forge quotes for any `payer` they have an approval from | `revokeSignerRole(attacker)` via timelock; `pause()` to halt settlements during rotation |
-| Backend signer key lost | No new quotes can be issued | `grantSignerRole(newSigner)` via timelock; no fund loss |
+| Backend signer key leaked | Attacker can sign false quotes, but cannot settle them: the contract requires `msg.sender == payer`, so only a payer who submits one loses money | `pause()` first, then `revokeSignerRole(attacker)` from the `ADMIN_ROLE` holder |
+| Backend signer key lost | No new quotes can be issued | `grantSignerRole(newSigner)` from the `ADMIN_ROLE` holder; no fund loss |
 | ADMIN_ROLE lost (e.g. all admins renounced or key lost) | No governance actions possible, but settlements continue | Recovery requires a new ADMIN_ROLE grant from the existing ADMIN_ROLE — circular. Recovery path is documented in `V14_FUTURE.md` as a future feature |
 | `nonce` out of sync between backend and contract | Settlement reverts with `InvalidNonce` | Backend re-fetches `payerNonce(payer)` from the contract and rebuilds the quote |
 | Payer tries to settle an expired quote | Revert `SignatureExpired` | Payer requests a new quote from the backend |

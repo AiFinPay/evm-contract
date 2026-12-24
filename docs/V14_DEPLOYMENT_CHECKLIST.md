@@ -139,37 +139,9 @@ export WRAPPER=$(jq -r '.timelock.wrapper' deployments/polygon-timelock-latest.j
 
 ## 5. Transfer governance to TimelockController
 
-The Polygon v1.4 deployment record lists the Safe as the initial admin. To move privileged administration to the TimelockController, complete one of the following paths for `B2BSplitterV14`, `TokenList`, and `Profiles`.
+The Polygon v1.4 deployment record lists the Safe as the initial admin. To move privileged administration to the TimelockController, follow [TIMELOCK_SETUP.md](TIMELOCK_SETUP.md): three Safe batches, the last of which makes the timelock itself revoke the Safe. Do not revoke the Safe directly.
 
-### Path A — two Safe proposals (manual, always available)
-
-#### Proposal A — grant `DEFAULT_ADMIN_ROLE` to TimelockController
-
-Target: each v1.4 admin-controlled contract
-Function: `grantRole(bytes32 role, address account)`  
-Role: `0x0000000000000000000000000000000000000000000000000000000000000000` (`DEFAULT_ADMIN_ROLE`)  
-Account: `TIMELOCK`
-
-#### Proposal B — revoke `DEFAULT_ADMIN_ROLE` from the Safe
-
-Target: each v1.4 admin-controlled contract
-Function: `revokeRole(bytes32 role, address account)`  
-Role: `0x0000000000000000000000000000000000000000000000000000000000000000`  
-Account: Safe address
-
-Submit these calls through the Safe. Verify the TimelockController has the role before revoking the Safe's role.
-
-### Path B — TimelockWrapper helper
-
-For each target, the Safe can grant `DEFAULT_ADMIN_ROLE` to the wrapper, then call the wrapper helpers:
-
-1. Safe calls `grantRole(DEFAULT_ADMIN_ROLE, WRAPPER)` on the target.
-2. Safe calls `wrapper.grantRoleToTimelock(target, DEFAULT_ADMIN_ROLE)`.
-3. Safe calls `wrapper.renounceRoleOnTarget(target, DEFAULT_ADMIN_ROLE)`.
-4. Safe calls `revokeRole(DEFAULT_ADMIN_ROLE, SAFE)` on the target.
-5. After all targets are wired, Safe calls `wrapper.destroy()` to renounce the wrapper's optional TimelockController admin role.
-
-After either path:
+Afterwards:
 
 ```bash
 # For each target, confirm TimelockController is admin and Safe is not.

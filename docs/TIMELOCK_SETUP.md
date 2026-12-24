@@ -24,19 +24,43 @@ export WRAPPER=$(jq -r '.timelock.wrapper' deployments/polygon-timelock-latest.j
 
 ## Transfer v1.4 admin roles
 
-The v1.4 targets are `B2BSplitterV14`, `TokenList`, and `Profiles`. For each target, use the Safe to:
+The targets are `B2BSplitterV14`, `TokenList`, and `Profiles`. Do one chain at a
+time, a testnet first.
 
-1. Grant `DEFAULT_ADMIN_ROLE` to the TimelockController.
-2. Confirm the TimelockController has the role.
-3. Revoke `DEFAULT_ADMIN_ROLE` from the Safe.
+Choose the new pauser: a second Safe with other signers or a lower threshold. Then
+write the three batches for the Safe Transaction Builder. Nothing is signed or sent:
 
-Alternatively, grant the wrapper `DEFAULT_ADMIN_ROLE` on each target, then use the Safe proposer to call `grantRoleToTimelock(target, DEFAULT_ADMIN_ROLE)` and `renounceRoleOnTarget(target, DEFAULT_ADMIN_ROLE)`. After all targets are wired, call `wrapper.destroy()` to renounce the wrapper's optional TimelockController admin role. Revoke the Safe's admin role from every target after confirming the controller has it.
+```bash
+bun run timelock:handover prepare --network polygon --pauser 0xYourPauserSafe
+```
 
-Keep `PAUSER_ROLE` assigned to the designated pauser if immediate emergency pausing is required. It is separate from `DEFAULT_ADMIN_ROLE`.
+1. **Grant** (`…-timelock-1-grant.json`). The timelock becomes admin of each target
+   and the new Safe a pauser; the wrapper gives up its admin role on the timelock.
+   The admin Safe keeps its roles. Then run `check` (below); it must print
+   `Step: granted` and no problems.
+2. **Schedule** (`…-timelock-2-schedule.json`). The timelock is asked to remove the
+   Safe's admin and pauser roles after 48 hours. Until then the Safe can cancel.
+3. **Execute** (`…-timelock-3-execute.json`), after the delay. `check` must print
+   `Step: complete`.
+
+The timelock revokes the Safe, not the Safe itself. If the timelock cannot act, step
+3 reverts as a whole and the Safe keeps every role, so no target is left without an
+admin.
+
+Before step 3, agree on the answer to a leaked quote signer: the pauser pauses at
+once, and the signer is revoked 48 hours later.
 
 ## Verify
 
-For each target, verify that the TimelockController has `DEFAULT_ADMIN_ROLE` and that the Safe and wrapper do not. Also confirm the controller's minimum delay is at least `172800` seconds:
+```bash
+bun run timelock:handover check --network polygon --pauser 0xYourPauserSafe --rpc $POLYGON_MAINNET_RPC
+```
+
+It reads the roles of the Safe, timelock, wrapper and pauser, and exits with an error
+if they contradict the current step. It cannot list unknown role holders; look for
+other `RoleGranted` events in a block explorer.
+
+By hand: for each target, verify that the TimelockController has `DEFAULT_ADMIN_ROLE` and that the Safe and wrapper do not. Also confirm the controller's minimum delay is at least `172800` seconds:
 
 ```bash
 cast call $TIMELOCK "getMinDelay()" --rpc-url $POLYGON_MAINNET_RPC

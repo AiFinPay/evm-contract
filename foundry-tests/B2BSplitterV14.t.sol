@@ -59,8 +59,8 @@ contract B2BSplitterV14Test is Test {
                 initialSigner: signer,
                 initialPauser: pauser,
                 treasury: treasury,
-                tokenList: address(tokenList),
-                profiles: address(profiles)
+                TOKEN_LIST: address(tokenList),
+                PROFILES: address(profiles)
             })
         );
     }
