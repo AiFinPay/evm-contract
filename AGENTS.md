@@ -20,7 +20,7 @@ Primary instructions: `node_modules/@daochild/agents-config/AGENTS.md` — read 
 
 - The active protocol is the splitter-only v1.4 design with EIP-712 signed quotes, multi-route settlement, and RBAC.
 - Active contracts: `B2BSplitterV14`, `TokenList`, `Profiles`, and `TimelockWrapper`.
-- `X402FeeRouter` and `X402FeeVault` settle standard x402 payments (`docs/adr/0004-x402-fee-router.md`). Test networks only until an external audit.
+- `X402FeeRouter` and `X402FeeVault` settle standard x402 payments; `GasReserve` and `GasTank` keep the network cost and the relayer's gas (`docs/adr/0004-x402-fee-router.md`). Test networks only until an external audit.
 - Payment flows, gas and who pays: `docs/X402_NATIVE_PAYMENT_FLOW.md` and `docs/X402_EXTERNAL_PAYMENT_FLOW.md`.
 
 ## Day-to-day commands

@@ -24,6 +24,7 @@ contract X402FeeRouter is ReentrancyGuardTransient {
     struct Terms {
         address provider;
         address treasury;
+        address gasReserve;
         uint16 feeBps;
         uint256 gasAmount;
         bytes32 policyId;
@@ -57,6 +58,8 @@ contract X402FeeRouter is ReentrancyGuardTransient {
         uint256 feeAmount,
         uint256 gasAmount
     );
+    /// @notice `amount` of `token` reached the gas reserve. Together these add up to what it received.
+    event GasCollected(address indexed gasReserve, address indexed token, address indexed vault, uint256 amount);
 
     constructor() {
         VAULT_IMPLEMENTATION = address(new X402FeeVault(address(this)));
@@ -83,7 +86,7 @@ contract X402FeeRouter is ReentrancyGuardTransient {
         bytes calldata _signature
     ) external nonReentrant returns (uint256 providerAmount, uint256 feeAmount, uint256 gasAmount) {
         address vault = _ensureVault(_terms);
-        if (IERC3009(_token).authorizationState(_auth.from, _auth.nonce)) return _sweep(vault, _token);
+        if (IERC3009(_token).authorizationState(_auth.from, _auth.nonce)) return _sweep(_terms, vault, _token);
 
         uint256 balanceBefore = IERC20(_token).balanceOf(vault);
         _pull(_token, vault, _auth, _signature);
@@ -92,26 +95,30 @@ contract X402FeeRouter is ReentrancyGuardTransient {
 
         (providerAmount, feeAmount, gasAmount) = X402FeeVault(vault).distribute(IERC20(_token), received);
         emit Settled(vault, _auth.from, _auth.nonce, _token, providerAmount, feeAmount, gasAmount, _terms.policyId);
+        if (gasAmount > 0) emit GasCollected(_terms.gasReserve, _token, vault, gasAmount);
     }
 
     /// @notice Pays out a whole vault balance left by a directly submitted transfer.
     /// @dev Several transfers swept together refund the network cost once, in the
     ///      provider's favour. A balance too small for it carries none, so that no
-    ///      money can get stuck. If the token refuses one recipient, the other is
+    ///      money can get stuck. If the token refuses one recipient, the others are
     ///      still paid and the refused share waits in the vault for a later sweep.
     function sweep(
         Terms calldata _terms,
         address _token
     ) external nonReentrant returns (uint256 providerAmount, uint256 feeAmount, uint256 gasAmount) {
-        return _sweep(_ensureVault(_terms), _token);
+        return _sweep(_terms, _ensureVault(_terms), _token);
     }
 
     function _sweep(
+        Terms calldata _terms,
         address _vault,
         address _token
     ) private returns (uint256 providerAmount, uint256 feeAmount, uint256 gasAmount) {
-        (providerAmount, feeAmount, gasAmount) = X402FeeVault(_vault).sweep(IERC20(_token));
+        uint256 gasPaid;
+        (providerAmount, feeAmount, gasAmount, gasPaid) = X402FeeVault(_vault).sweep(IERC20(_token));
         emit Swept(_vault, _token, providerAmount, feeAmount, gasAmount);
+        if (gasPaid > 0) emit GasCollected(_terms.gasReserve, _token, _vault, gasPaid);
     }
 
     function _pull(address _token, address _vault, Authorization calldata _auth, bytes calldata _signature) private {
@@ -144,6 +151,8 @@ contract X402FeeRouter is ReentrancyGuardTransient {
     function _ensureVault(Terms calldata _terms) private returns (address vault) {
         if (_terms.provider == address(0) || _terms.feeBps > MAX_FEE_BPS) revert InvalidTerms();
         if (_terms.treasury == address(0) || _terms.provider == _terms.treasury) revert InvalidTerms();
+        if (_terms.gasReserve == address(0) || _terms.gasReserve == _terms.provider) revert InvalidTerms();
+        if (_terms.gasReserve == _terms.treasury) revert InvalidTerms();
         vault = vaultOf(_terms);
         if (vault.code.length == 0) {
             Clones.cloneDeterministicWithImmutableArgs(VAULT_IMPLEMENTATION, _encode(_terms), bytes32(0));
@@ -151,6 +160,14 @@ contract X402FeeRouter is ReentrancyGuardTransient {
     }
 
     function _encode(Terms calldata _terms) private pure returns (bytes memory) {
-        return abi.encode(_terms.provider, _terms.treasury, _terms.feeBps, _terms.gasAmount, _terms.policyId);
+        return
+            abi.encode(
+                _terms.provider,
+                _terms.treasury,
+                _terms.gasReserve,
+                _terms.feeBps,
+                _terms.gasAmount,
+                _terms.policyId
+            );
     }
 }

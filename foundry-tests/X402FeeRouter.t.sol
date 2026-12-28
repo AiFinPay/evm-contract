@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.35;
 
-import { Test } from "forge-std/Test.sol";
+import { Test, Vm } from "forge-std/Test.sol";
 import { X402FeeRouter } from "../contracts/X402FeeRouter.sol";
 import { X402FeeVault } from "../contracts/X402FeeVault.sol";
 import { MockUSD3009 } from "../contracts/mocks/MockUSD3009.sol";
@@ -20,6 +20,7 @@ contract X402FeeRouterTest is Test {
     uint256 internal constant PAYER_KEY = 0xA11CE;
     address internal constant PROVIDER = address(0xB0B);
     address internal constant TREASURY = address(0xFEE);
+    address internal constant RESERVE = address(0x6A5);
 
     X402FeeRouter internal router;
     MockUSD3009 internal token;
@@ -33,7 +34,7 @@ contract X402FeeRouterTest is Test {
     }
 
     function _terms(uint16 _bps) internal pure returns (X402FeeRouter.Terms memory) {
-        return X402FeeRouter.Terms(PROVIDER, TREASURY, _bps, 0, bytes32(uint256(1)));
+        return X402FeeRouter.Terms(PROVIDER, TREASURY, RESERVE, _bps, 0, bytes32(uint256(1)));
     }
 
     function _auth(uint256 _value, bytes32 _nonce) internal view returns (X402FeeRouter.Authorization memory) {
@@ -113,6 +114,9 @@ contract X402FeeRouterTest is Test {
         t.treasury = address(1);
         require(router.vaultOf(t) != base, "treasury");
         t = _terms(100);
+        t.gasReserve = address(1);
+        require(router.vaultOf(t) != base, "reserve");
+        t = _terms(100);
         t.policyId = bytes32(uint256(2));
         require(router.vaultOf(t) != base, "policy");
         t = _terms(100);
@@ -127,12 +131,15 @@ contract X402FeeRouterTest is Test {
         address vault = router.vaultOf(t);
         X402FeeRouter.Authorization memory a = _auth(1_002_000, bytes32(uint256(30)));
         token.mint(payer, 1_002_000);
+        vm.expectEmit(address(router));
+        emit X402FeeRouter.GasCollected(RESERVE, address(token), vault, 2_000);
         (uint256 p, uint256 f, uint256 g) = router.settle(t, address(token), a, _sign(vault, a));
         assertEq(p, 990_000);
         assertEq(f, 10_000);
         assertEq(g, 2_000);
         assertEq(token.balanceOf(PROVIDER), 990_000);
-        assertEq(token.balanceOf(TREASURY), 12_000);
+        assertEq(token.balanceOf(TREASURY), 10_000);
+        assertEq(token.balanceOf(RESERVE), 2_000);
         assertEq(token.balanceOf(payer), 0);
         assertEq(token.balanceOf(vault), 0);
     }
@@ -168,7 +175,8 @@ contract X402FeeRouterTest is Test {
         token.mint(vault, 2_004_000);
         router.sweep(t, address(token));
         assertEq(token.balanceOf(PROVIDER), 1_981_980);
-        assertEq(token.balanceOf(TREASURY), 22_020);
+        assertEq(token.balanceOf(TREASURY), 20_020);
+        assertEq(token.balanceOf(RESERVE), 2_000);
         token.mint(vault, 2_000);
         router.sweep(t, address(token));
         assertEq(token.balanceOf(PROVIDER), 1_981_980 + 1_980);
@@ -226,9 +234,12 @@ contract X402FeeRouterTest is Test {
         address vault = router.vaultOf(t);
         vm.expectEmit(address(router));
         emit X402FeeRouter.Swept(vault, address(token), 990_000, 10_000, 2_000);
+        vm.expectEmit(address(router));
+        emit X402FeeRouter.GasCollected(RESERVE, address(token), vault, 2_000);
         router.settle(t, address(token), a, sig);
         assertEq(token.balanceOf(PROVIDER), 990_000);
-        assertEq(token.balanceOf(TREASURY), 12_000);
+        assertEq(token.balanceOf(TREASURY), 10_000);
+        assertEq(token.balanceOf(RESERVE), 2_000);
         assertEq(token.balanceOf(vault), 0);
         assertEq(token.balanceOf(payer), 0);
     }
@@ -281,11 +292,41 @@ contract X402FeeRouterTest is Test {
         token.setBlocked(TREASURY, true);
         router.sweep(t, address(token));
         assertEq(token.balanceOf(PROVIDER), 990_000);
-        assertEq(vault.treasuryOwed(IERC20(address(token))), 12_000);
+        assertEq(vault.treasuryOwed(IERC20(address(token))), 10_000);
         token.setBlocked(TREASURY, false);
         router.sweep(t, address(token));
-        assertEq(token.balanceOf(TREASURY), 12_000);
+        assertEq(token.balanceOf(TREASURY), 10_000);
+        assertEq(token.balanceOf(RESERVE), 2_000);
         assertEq(token.balanceOf(address(vault)), 0);
+    }
+
+    // `GasCollected` states what arrived, when it arrived: nothing while blocked, everything later.
+    function test_aBlockedReserveIsPaidAndRecordedLater() public {
+        X402FeeRouter.Terms memory t = _terms(100);
+        t.gasAmount = 2_000;
+        address vault = router.vaultOf(t);
+        token.mint(vault, 1_002_000);
+        token.setBlocked(RESERVE, true);
+        vm.recordLogs();
+        router.sweep(t, address(token));
+        assertEq(_collected(), 0);
+        assertEq(token.balanceOf(PROVIDER), 990_000);
+        assertEq(token.balanceOf(TREASURY), 10_000);
+        assertEq(X402FeeVault(vault).reserveOwed(IERC20(address(token))), 2_000);
+
+        token.setBlocked(RESERVE, false);
+        token.mint(vault, 1_002_000);
+        vm.recordLogs();
+        router.sweep(t, address(token));
+        assertEq(_collected(), 4_000);
+        assertEq(token.balanceOf(RESERVE), 4_000);
+        assertEq(token.balanceOf(vault), 0);
+    }
+
+    function _collected() internal returns (uint256 sum) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i)
+            if (logs[i].topics[0] == X402FeeRouter.GasCollected.selector) sum += abi.decode(logs[i].data, (uint256));
     }
 
     function test_settleDoesNotSpendAnOwedShare() public {
@@ -336,6 +377,7 @@ contract X402FeeRouterTest is Test {
     }
 
     function testFuzz_nothingIsLostWhateverIsBlocked(uint96[6] calldata _in, uint8[6] calldata _block) public {
+        vm.recordLogs();
         X402FeeRouter.Terms memory t = _terms(137);
         t.gasAmount = 2_000;
         address vault = router.vaultOf(t);
@@ -345,16 +387,24 @@ contract X402FeeRouterTest is Test {
             total += _in[i];
             token.setBlocked(PROVIDER, _block[i] & 1 == 1);
             token.setBlocked(TREASURY, _block[i] & 2 == 2);
+            token.setBlocked(RESERVE, _block[i] & 4 == 4);
             try router.sweep(t, address(token)) {} catch {}
-            assertEq(token.balanceOf(vault) + token.balanceOf(PROVIDER) + token.balanceOf(TREASURY), total);
+            assertEq(token.balanceOf(vault) + _paidOut(), total);
         }
         token.setBlocked(PROVIDER, false);
         token.setBlocked(TREASURY, false);
+        token.setBlocked(RESERVE, false);
         if (token.balanceOf(vault) > 0) router.sweep(t, address(token));
         assertEq(token.balanceOf(vault), 0);
-        assertEq(token.balanceOf(PROVIDER) + token.balanceOf(TREASURY), total);
-        // At most one network cost per payment on top of the rate.
-        assertLe(token.balanceOf(TREASURY), (total * 137) / 10_000 + _in.length * 2_000);
+        assertEq(_paidOut(), total);
+        assertLe(token.balanceOf(TREASURY), (total * 137) / 10_000);
+        // At most one network cost per payment, and the events tell exactly what arrived.
+        assertLe(token.balanceOf(RESERVE), _in.length * 2_000);
+        assertEq(_collected(), token.balanceOf(RESERVE));
+    }
+
+    function _paidOut() internal view returns (uint256) {
+        return token.balanceOf(PROVIDER) + token.balanceOf(TREASURY) + token.balanceOf(RESERVE);
     }
 
     function _submitDirectly(
@@ -407,6 +457,13 @@ contract X402FeeRouterTest is Test {
         t.treasury = PROVIDER;
         vm.expectRevert(InvalidTerms.selector);
         router.settle(t, address(token), a, new bytes(65));
+        address[3] memory reserves = [address(0), PROVIDER, TREASURY];
+        for (uint256 i = 0; i < reserves.length; ++i) {
+            t = _terms(1);
+            t.gasReserve = reserves[i];
+            vm.expectRevert(InvalidTerms.selector);
+            router.settle(t, address(token), a, new bytes(65));
+        }
     }
 
     // Either leg failing must leave the payer whole.

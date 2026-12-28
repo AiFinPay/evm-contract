@@ -49,6 +49,10 @@ error NothingToSweep();
 error OnlyRouter();
 error FeeRoundsToZero();
 
+// ── x402 Gas Tank Errors ───────────────────────────────────────────────────────
+error NothingToRefill();
+error InvalidLimits();
+
 // ── Shared / Whitelist / Timelock Errors ───────────────────────────────────────
 error ZeroAddress();
 error ArrayLengthMismatch();
