@@ -32,7 +32,7 @@ contract TimelockTest is Test {
         // Deploy wrapper + timelock (legacy helper for Ownable contracts)
         vm.prank(proposer);
         wrapper = new TimelockWrapper(proposer, executor, MIN_DELAY);
-        timelock = TimelockController(wrapper.timelock());
+        timelock = TimelockController(wrapper.TIMELOCK());
 
         // v1.4 canonical route identifiers
         routeIdAgent = keccak256(bytes("agent-x402"));
@@ -57,8 +57,8 @@ contract TimelockTest is Test {
                 initialSigner: signer,
                 initialPauser: deployer,
                 treasury: treasury,
-                tokenList: address(tokenList),
-                profiles: address(profiles)
+                TOKEN_LIST: address(tokenList),
+                PROFILES: address(profiles)
             })
         );
 

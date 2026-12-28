@@ -42,6 +42,17 @@ error ZeroAdmin();
 error ZeroTokenList();
 error ZeroProfiles();
 
+// ── x402 Fee Router / Vault Errors ─────────────────────────────────────────────
+error InvalidTerms();
+error UnexpectedAmount(uint256 expected, uint256 received);
+error NothingToSweep();
+error OnlyRouter();
+error FeeRoundsToZero();
+
+// ── x402 Gas Tank Errors ───────────────────────────────────────────────────────
+error NothingToRefill();
+error InvalidLimits();
+
 // ── Shared / Whitelist / Timelock Errors ───────────────────────────────────────
 error ZeroAddress();
 error ArrayLengthMismatch();

@@ -11,12 +11,12 @@
  *   - EXECUTOR_ADDRESS: Address that can execute timelock operations (can be same as SAFE)
  */
 
-import { ethers } from "hardhat";
+import { network } from "hardhat";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { TimelockWrapper } from "../typechain-types";
 
+const { ethers, networkName } = await network.create();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIN_DELAY = 48 * 60 * 60; // 48 hours in seconds
 
@@ -24,7 +24,6 @@ async function main() {
   const [deployer] = await ethers.getSigners();
   const deployerAddress = await deployer.getAddress();
   const chainId = Number((await ethers.provider.getNetwork()).chainId);
-  const networkName = (await ethers.provider.getNetwork()).name;
   console.log("Deploying timelock with account:", deployerAddress);
 
   // Get addresses from environment or use defaults
@@ -41,25 +40,17 @@ async function main() {
 
   // Deploy TimelockWrapper
   const TimelockWrapperFactory = await ethers.getContractFactory("TimelockWrapper");
-  const wrapper = (await TimelockWrapperFactory.deploy(
-    safeAddress,
-    executorAddress,
-    MIN_DELAY,
-  )) as unknown as TimelockWrapper;
+  const wrapper = await TimelockWrapperFactory.deploy(safeAddress, executorAddress, MIN_DELAY);
 
   await wrapper.waitForDeployment();
   const wrapperAddress = await wrapper.getAddress();
-  const timelockAddress = await wrapper.timelock();
+  const timelockAddress = await wrapper.TIMELOCK();
   const runtimeCodeHash = ethers.keccak256(await ethers.provider.getCode(wrapperAddress));
 
   console.log("\n✅ TimelockWrapper deployed:", wrapperAddress);
   console.log("✅ TimelockController deployed:", timelockAddress);
 
-  // Legacy Ownable targets:
-  // await wrapper.transferToTimelock(Ownable.attach(CORE_ADDRESS));
-  // RBAC v1.4+ targets:
-  // await wrapper.grantRoleToTimelock(IAccessControl.attach(SPLITTER_V14), ADMIN_ROLE);
-  // await wrapper.renounceRoleOnTarget(IAccessControl.attach(SPLITTER_V14), ADMIN_ROLE);
+  // Deployment does not transfer admin roles on target contracts.
 
   // Record deployment
   const timestamp = new Date().toISOString();
@@ -84,11 +75,10 @@ async function main() {
   fs.writeFileSync(path.join(deploymentsDir, `${networkName}-timelock-${safeTs}.json`), payload);
   fs.writeFileSync(path.join(deploymentsDir, `${networkName}-timelock-latest.json`), payload);
 
-  console.log("\n⏰ Timelock is now active!");
-  console.log("All privileged operations require", MIN_DELAY / 3600, "hour delay");
-  console.log("Proposer (Safe) can schedule operations");
-  console.log("Executor can execute scheduled operations");
-  console.log("Call wrapper.destroy() after wiring to renounce its admin role");
+  console.log("\nTimelock contracts deployed; target admin roles have not been transferred.");
+  console.log(
+    "ADMIN_ROLE operations are delayed only after each target's admin role is transferred.",
+  );
 }
 
 main()
